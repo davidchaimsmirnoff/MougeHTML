@@ -288,8 +288,22 @@ nav button {
     <li>🔢 <code>` + R</code> — Toggle Render Sequence</li>
     <li>⚙️ <code>` + E</code> — Open Menu Modal</li>
     <li>📝 <code>` + Shift </code> — Toggle Edit Mode</li>
+    <li>💻 <code>` in the Code Editor</code> —  
+      Use <code>&lt;&amp;1&gt; ... &lt;/&amp;1&gt;</code> to make a node with render sequence 1,  
+      <code>&lt;&amp;2&gt; ... &lt;/&amp;2&gt;</code> for sequence 2, etc.
+    </li>
   </ul>
   <button onclick="document.getElementById('helpModal').style.display = 'none'">Close</button>
+</div>
+
+
+
+
+<!-- Context Menu for Send Nodes -->
+
+
+<div id="contextMenu" style="display:none; position:absolute; background:#333; color:white; padding:6px; border-radius:6px; z-index:2000;">
+  <div onclick="sendNodeToPagePrompt()">Send nodeto page…</div>
 </div>
 
 
@@ -688,6 +702,19 @@ function highlightLive(ed) {
                 document.execCommand("insertText", false, "    ");
               }
             });
+
+                            
+                //RIGHT CLICK Capteure
+
+                node.addEventListener("contextmenu", (e) => {
+                  e.preventDefault();
+                  selectedNode = node; // track which node is right-clicked
+                  const menu = document.getElementById("contextMenu");
+                  menu.style.left = e.pageX + "px";
+                  menu.style.top  = e.pageY + "px";
+                  menu.style.display = "block";
+                });
+
 
             // Re-highlight while typing
 
@@ -1255,61 +1282,108 @@ document.addEventListener("keydown", (e) => {
 
 //Editor Script
 
+/*
 function openCodeEditor() {
   ensureCurrentSnap();
 
-  // Collect nodes across all pages
-  const all = [];
-  pages.forEach((p, idx) => {
-    (p.state || []).forEach(n => {
-      const s = parseInt(n.sequence);
-      if (!isNaN(s) && s !== 0) {
-        all.push({ seq: s, content: n.content, pageIndex: idx });
-      }
-    });
-  });
-  all.sort((a, b) => a.seq - b.seq);
+  let blocks = [];
 
-  // Build the editable text with <&n> wrappers
-  const code = all.map(n => `<&${n.seq}>\n${n.content}\n</&${n.seq}>`).join("\n\n");
+  // === Export all pages as <^n> blocks ===
+  pages.forEach((p, idx) => {
+    let pageNum = idx + 1;
+    let pageContent = (p.state || [])
+      .map(n => n.content)
+      .join("\n\n");
+
+    if (pageContent.trim()) {
+      blocks.push(`<^${pageNum}>\n${pageContent}\n</^${pageNum}>`);
+    }
+  });
+
+  // === Export sequence-based nodes (if you want them separately) ===
+  nodes
+    .filter(n => !isNaN(parseInt(n.seqDisplay.textContent)) && parseInt(n.seqDisplay.textContent) !== 0)
+    .sort((a, b) => parseInt(a.seqDisplay.textContent) - parseInt(b.seqDisplay.textContent))
+    .forEach(n => {
+      blocks.push(`<&${n.seqDisplay.textContent}>\n${n.getValue()}\n</&${n.seqDisplay.textContent}>`);
+    });
+
+  const code = blocks.join("\n\n");
 
   document.getElementById("codeEditorText").value = code;
   document.getElementById("codeEditorModal").style.display = "block";
 }
 
-function closeCodeEditor() {
-  document.getElementById("codeEditorModal").style.display = "none";
-}
+*/
 
-function saveFromCodeEditor() {
-  const text = document.getElementById("codeEditorText").value;
 
-  // Parse <&n> ... </&n> blocks
-  const re = /<\&(\d+)>([\s\S]*?)<\/\&\1>/g;
-  let match;
-  while ((match = re.exec(text)) !== null) {
-    const seq = parseInt(match[1]);
-    const content = match[2].trim();
+// OLD openCodeEditor() is above ⬆️
 
-    // Find the node with this sequence
-    let nodeFound = false;
-    nodes.forEach(n => {
-      if (parseInt(n.seqDisplay.textContent) === seq) {
-        n.editor.textContent = content;
-        highlightLive(n.editor);
-        nodeFound = true;
-      }
+// === REWRITTEN VERSION ===
+function openCodeEditor() {
+  ensureCurrentSnap();
+
+  let blocks = [];
+
+  // Export all pages
+  pages.forEach((p, idx) => {
+    let pageNum = idx + 1;
+
+    // Sort nodes by sequence
+    const sortedNodes = (p.state || []).slice().sort((a, b) => a.sequence - b.sequence);
+
+    // Wrap each node with <&sequence> ... </&sequence>
+    const nodeBlocks = sortedNodes.map(n => {
+      return `<&${n.sequence}>\n${n.content}\n</&${n.sequence}>`;
     });
 
-    // If not found, create new node
-    if (!nodeFound) {
-      createNode(100 + seq * 20, 100, content, seq);
-    }
+    // Wrap page
+    const pageBlock = `<^${pageNum}>\n${nodeBlocks.join("\n\n")}\n</^${pageNum}>`;
+    blocks.push(pageBlock);
+  });
+
+  // Show in editor
+  document.getElementById("codeEditorText").value = blocks.join("\n\n");
+  document.getElementById("codeEditorModal").style.display = "block";
+}
+
+// Send Logic 
+
+function sendNodeToPagePrompt() {
+  const target = parseInt(prompt("Send node to which page?"));
+  if (isNaN(target) || target < 1) return;
+
+  // Create pages until target exists
+  while (pages.length < target) {
+    pages.push({ id: `p${pages.length+1}`, state: [] });
   }
 
-  ensureCurrentSnap(); // save updates
-  closeCodeEditor();
+  // Ensure current snapshot is saved
+  ensureCurrentSnap();
+
+  // Remove from current page state
+  const idx = pages[currentPage].state.findIndex(n => n.sequence === parseInt(selectedNode.querySelector(".sequence-number").textContent));
+  if (idx >= 0) {
+    const [moved] = pages[currentPage].state.splice(idx, 1);
+    // Add to target page
+    pages[target - 1].state.push(moved);
+  }
+
+  // Remove from DOM + reload
+  mindmap.removeChild(selectedNode);
+  nodes = nodes.filter(n => n.el !== selectedNode);
+
+  loadPageState(pages[currentPage].state);
+  updatePageUI();
 }
+
+
+
+//Global Hide 
+
+document.addEventListener("click", () => {
+  document.getElementById("contextMenu").style.display = "none";
+});
 
 
 //FILE INPUT
@@ -1337,43 +1411,290 @@ document.getElementById("fileInput").addEventListener("change", function(e) {
     }
 
     ensureCurrentSnap();
+
+    // 🔹 Sync with Code Editor if it’s open
+    if (document.getElementById("codeEditorModal").style.display === "block") {
+      openCodeEditor(); // regenerate <^n><&n> blocks with new content
+    }
   };
   reader.readAsText(file);
 });
 
 
-//Prevent Duplicates
-
+//SaveFromCodeEdior
+/*
 function saveFromCodeEditor() {
-  const text = document.getElementById("codeEditorText").value;
+  try {
+    const text = document.getElementById("codeEditorText").value;
+    const seenSeq = new Set();
+    const seenPages = new Set();
+    const originalPage = currentPage;
 
-  const re = /<\&(\d+)>([\s\S]*?)<\/\&\1>/g;
-  let match;
-  const seen = new Set();
+    // === Handle sequence blocks (<&n>) ===
+    const reSeq = /<\&(\d+)>([\s\S]*?)<\/\&\1>/g;
+    let match;
+    while ((match = reSeq.exec(text)) !== null) {
+      const seq = parseInt(match[1]);
 
-  while ((match = re.exec(text)) !== null) {
-    const seq = parseInt(match[1]);
-    const content = match[2].trim();
 
-    if (seen.has(seq)) continue; // ignore duplicate blocks
-    seen.add(seq);
+      const content = match[2].trim();
+      if (seenSeq.has(seq)) continue;
+      seenSeq.add(seq);
 
-    let nodeFound = false;
-    nodes.forEach(n => {
-      if (parseInt(n.seqDisplay.textContent) === seq) {
-        n.editor.textContent = content;
-        highlightLive(n.editor);
-        nodeFound = true;
+      let nodeFound = false;
+      nodes.forEach(n => {
+        if (parseInt(n.seqDisplay.textContent) === seq) {
+          n.editor.textContent = content;
+          highlightLive(n.editor);
+          nodeFound = true;
+        }
+      });
+
+      if (!nodeFound) {
+        createNode(100 + seq * 40, 100, content, seq);
       }
-    });
-
-    if (!nodeFound) {
-      createNode(100 + seq * 40, 100, content, seq);
     }
-  }
+    pages[originalPage].state = snapshotCurrentPage();
 
-  ensureCurrentSnap();
-  closeCodeEditor();
+    // === Handle page blocks (<^n>) ===
+    const rePage = /<\^(\d+)>([\s\S]*?)<\/\^\1>/g;
+    while ((match = rePage.exec(text)) !== null) {
+      const pageNum = parseInt(match[1]);
+
+
+      const content = match[2].trim();
+      if (seenPages.has(pageNum)) continue;
+      seenPages.add(pageNum);
+
+      while (pages.length < pageNum) {
+        pages.push({ id: `p${pages.length + 1}`, state: [] });
+      }
+
+      currentPage = pageNum - 1;
+      loadPageState(pages[currentPage].state);
+      createNode(150, 150, content, nodes.length + 1);
+      pages[currentPage].state = snapshotCurrentPage();
+    }
+
+    currentPage = originalPage;
+    loadPageState(pages[currentPage].state);
+    updatePageUI();
+  } finally {
+    closeCodeEditor();  // ✅ guarantee closing
+  }
+}
+
+
+*/
+
+// OLD saveFromCodeEditor() is above ⬆️
+
+// === REWRITTEN VERSION ===
+// === OLD saveFromCodeEditor() (kept for reference) ===
+// function saveFromCodeEditor() {
+//   try {
+//     const text = document.getElementById("codeEditorText").value;
+//     const seenSeq = new Set();
+//     const seenPages = new Set();
+//     const originalPage = currentPage;
+//
+//     // <&n> sequence-based parser …
+//     // <^n> page-based parser …
+//     // restore original page + update UI
+//     // closeCodeEditor()
+//   } finally {
+//     closeCodeEditor();
+//   }
+// }
+
+// === OLD saveFromCodeEditor() (kept for reference) ===
+// function saveFromCodeEditor() {
+//   try {
+//     const text = document.getElementById("codeEditorText").value;
+//     const seenSeq = new Set();
+//     const seenPages = new Set();
+//     const originalPage = currentPage;
+//
+//     // === Handle sequence-based blocks (<&n>) ===
+//     const reSeq = /<\&(\d+)>([\s\S]*?)<\/\&\1>/g;
+//     let match;
+//     while ((match = reSeq.exec(text)) !== null) {
+//       const seq = parseInt(match[1]);
+//       const content = match[2].trim();
+//
+//       if (seenSeq.has(seq)) continue;
+//       seenSeq.add(seq);
+//
+//       let nodeFound = false;
+//       nodes.forEach(n => {
+//         if (parseInt(n.seqDisplay.textContent) === seq) {
+//           n.editor.textContent = content;
+//           highlightLive(n.editor);
+//           nodeFound = true;
+//         }
+//       });
+//
+//       if (!nodeFound) {
+//         createNode(100 + seq * 40, 100, content, seq);
+//       }
+//     }
+//     pages[originalPage].state = snapshotCurrentPage();
+//
+//     // === Handle page-based blocks (<^n>) ===
+//     const rePage = /<\^(\d+)>([\s\S]*?)<\/\^\1>/g;
+//     while ((match = rePage.exec(text)) !== null) {
+//       const pageNum = parseInt(match[1]);
+//       const rawContent = match[2]
+//         .trim()
+//         .replace(/<\&\d+>[\s\S]*?<\/\&\d+>/g, '')
+//         .trim();
+//
+//       if (seenPages.has(pageNum)) continue;
+//       seenPages.add(pageNum);
+//
+//       while (pages.length < pageNum) {
+//         pages.push({ id: `p${pages.length + 1}`, state: [] });
+//       }
+//
+//       currentPage = pageNum - 1;
+//       loadPageState(pages[currentPage].state);
+//
+//       createNode(150, 150, rawContent, nodes.length + 1);
+//       pages[currentPage].state = snapshotCurrentPage();
+//     }
+//
+//     currentPage = originalPage;
+//     loadPageState(pages[currentPage].state);
+//     updatePageUI();
+//   } catch (err) {
+//     console.error("Error in saveFromCodeEditor:", err);
+//     alert("Error while saving. Check console.");
+//   } finally {
+//     closeCodeEditor();
+//   }
+// }
+
+
+// === NEW saveFromCodeEditor() ===
+// === OLD saveFromCodeEditor() (kept for reference) ===
+// function saveFromCodeEditor() {
+//   try {
+//     const text = document.getElementById("codeEditorText").value;
+//     const seenSeq = new Set();
+//     const seenPages = new Set();
+//     const originalPage = currentPage;
+//
+//     // ... old sequence + page parsing ...
+//
+//     currentPage = originalPage;
+//     loadPageState(pages[currentPage].state);
+//     updatePageUI();
+//   } catch (err) {
+//     console.error("Error in saveFromCodeEditor:", err);
+//     alert("Error while saving. Check console.");
+//   } finally {
+//     closeCodeEditor();
+//   }
+// }
+function saveFromCodeEditor() {
+  try {
+    const text = document.getElementById("codeEditorText").value;
+    const originalPage = currentPage;
+
+    const pageNodesMap = {};   // Collect nodes per page
+    let maxPage = 1;           // Always at least page 1
+
+    // === Pass 1: Parse all <^n> page blocks ===
+    const rePage = /<\^(\d+)>([\s\S]*?)<\/\^\1>/g;
+    let pageMatch;
+    while ((pageMatch = rePage.exec(text)) !== null) {
+      const pageNum = parseInt(pageMatch[1], 10);
+      maxPage = Math.max(maxPage, pageNum);
+
+      if (!pageNodesMap[pageNum]) pageNodesMap[pageNum] = [];
+
+      const rawContent = pageMatch[2].trim();
+
+      // === Parse all <&n> sequence blocks inside this page ===
+      const reSeq = /<\&(\d+)>([\s\S]*?)<\/\&\1>/g;
+      let seqMatch;
+      while ((seqMatch = reSeq.exec(rawContent)) !== null) {
+        const seq = parseInt(seqMatch[1], 10);
+        const content = seqMatch[2].trim();
+
+        // ✅ Try to keep old position if this sequence already existed anywhere
+        let existing = null;
+        for (let p of pages) {
+          if (!p.state) continue;
+          const found = p.state.find(n => parseInt(n.sequence) === seq);
+          if (found) { existing = found; break; }
+        }
+
+        pageNodesMap[pageNum].push({
+          x: existing ? existing.x : "150px",
+          y: existing ? existing.y : `${150 + (pageNodesMap[pageNum].length * 40)}px`,
+          width: existing ? existing.width : "150px",
+          height: existing ? existing.height : "100px",
+          content,
+          sequence: seq   // ✅ allow ANY number (no max)
+        });
+      }
+    }
+
+    // === Pass 2: Handle <&n> blocks OUTSIDE of any <^n> (default to page 1) ===
+    const stripped = text.replace(rePage, ""); // remove already handled page blocks
+    const reLooseSeq = /<\&(\d+)>([\s\S]*?)<\/\&\1>/g;
+    let looseMatch;
+    while ((looseMatch = reLooseSeq.exec(stripped)) !== null) {
+      const seq = parseInt(looseMatch[1], 10);
+      const content = looseMatch[2].trim();
+
+      if (!pageNodesMap[1]) pageNodesMap[1] = []; // default page = 1
+
+      let existing = null;
+      if (pages[0]) {
+        existing = (pages[0].state || []).find(n => parseInt(n.sequence) === seq);
+      }
+
+      pageNodesMap[1].push({
+        x: existing ? existing.x : "150px",
+        y: existing ? existing.y : `${150 + (pageNodesMap[1].length * 40)}px`,
+        width: existing ? existing.width : "150px",
+        height: existing ? existing.height : "100px",
+        content,
+        sequence: seq   // ✅ unlimited sequences allowed
+      });
+    }
+
+    // === Rebuild pages array completely ===
+    pages = [];
+    for (let i = 1; i <= maxPage; i++) {
+      pages.push({
+        id: `p${i}`,
+        state: pageNodesMap[i] || []   // blank if not mentioned
+      });
+    }
+
+    // ✅ Restore current page view
+    currentPage = Math.min(originalPage, pages.length - 1);
+    loadPageState(pages[currentPage].state);
+    updatePageUI();
+  } catch (err) {
+    console.error("Error in saveFromCodeEditor:", err);
+    alert("Error while saving. Check console.");
+  } finally {
+    closeCodeEditor();
+  }
+}
+
+
+//CLose Code Editor
+
+function closeCodeEditor() {
+  const modal = document.getElementById("codeEditorModal");
+  if (modal) {
+    modal.style.display = "none";
+  }
 }
 
 
